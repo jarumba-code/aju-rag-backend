@@ -121,13 +121,16 @@ The JWT secret is intentionally unset in the example configuration. The backend 
 
 ## Testing
 
-Run the backend test modules from `backend/` after installing the requirements:
+The backend currently uses standalone test scripts and integration checks rather than a pytest-discovered suite. Install the separate test dependencies and follow [backend/TESTING.md](backend/TESTING.md):
 
 ```bash
-python -m pytest
+cd backend
+python -m pip install -r requirements-test.txt
+python test_admin_auth.py
+python test_streaming.py
 ```
 
-The test suite includes authentication, retrieval, streaming, ingestion retraction and persona visibility coverage. A successful local test run is not a substitute for testing against the actual deployment configuration and external services.
+Database-backed retrieval, ingestion and persona-visibility scripts require a disposable PostgreSQL/pgvector environment. The live admin HTTP smoke test requires an explicitly supplied test-account password and does not change passwords unless that behavior is separately enabled. Do not run integration tests against production data.
 
 ## Security and deployment
 
