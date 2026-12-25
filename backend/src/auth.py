@@ -88,7 +88,10 @@ def verify_password(password: str, password_hash: str) -> bool:
 
 def _get_secret_key() -> str:
     key = (settings.SECRET_KEY or "").strip()
-    if len(key) < 32 or key == "change_this_secret_key_in_production_please":
+    if len(key) < 32 or key in {
+        "change_this_secret_key_in_production_please",
+        "generate-a-secure-random-key-here",
+    }:
         raise RuntimeError(
             "SECRET_KEY is missing or too weak. Configure a unique random secret "
             "of at least 32 characters in the environment."
