@@ -21,6 +21,9 @@ permissions:
 jobs:
   mocked-backend-tests:
     runs-on: ubuntu-latest
+    env:
+      # Non-secret placeholder: tests mock all LLM calls and only need the SDK client to initialize.
+      OPENROUTER_API_KEY: test-only-not-a-real-key
     defaults:
       run:
         working-directory: backend
