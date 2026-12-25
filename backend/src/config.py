@@ -16,7 +16,7 @@ class Settings(BaseSettings):
 
     # Database Settings
     POSTGRES_USER: str = "rag_user"
-    POSTGRES_PASSWORD: str = "change_me_in_production"
+    POSTGRES_PASSWORD: str = ""  # Supply through the environment or DATABASE_URL.
     POSTGRES_DB: str = "school_rag"
     POSTGRES_HOST: str = "localhost"
     POSTGRES_PORT: int = 5432
