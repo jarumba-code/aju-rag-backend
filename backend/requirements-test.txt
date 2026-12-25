@@ -1,0 +1,5 @@
+-r requirements.txt
+
+# TestClient transport and opt-in live HTTP smoke tests
+httpx>=0.27,<1
+requests>=2.31,<3
