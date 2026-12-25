@@ -16,7 +16,7 @@ class Settings(BaseSettings):
 
     # Database Settings
     POSTGRES_USER: str = "rag_user"
-    POSTGRES_PASSWORD: str = "change_me_in_production"
+    POSTGRES_PASSWORD: str = ""  # Supply through the environment or DATABASE_URL.
     POSTGRES_DB: str = "school_rag"
     POSTGRES_HOST: str = "localhost"
     POSTGRES_PORT: int = 5432
@@ -33,7 +33,7 @@ class Settings(BaseSettings):
     # Store a bcrypt hash here, never the plaintext password.
     ADMIN_PASSWORD_HASH: str = ""
     # JWT secret for admin session tokens
-    SECRET_KEY: str = "change_this_secret_key_in_production_please"
+    SECRET_KEY: str = ""  # Must be supplied through the environment.
 
     # CORS settings
     CORS_ORIGINS: str = "http://localhost:3000,https://arthurjarvisuniversity.edu.ng"

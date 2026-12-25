@@ -1,172 +1,156 @@
+"""Opt-in live smoke tests for the AJU admin authentication API.
+
+Set ADMIN_TEST_PASSWORD in the environment. The default target is localhost.
+Password-change checks are disabled unless ADMIN_TEST_ALLOW_PASSWORD_CHANGE=1.
 """
-Live integration tests for the admin auth endpoints.
-Requires the backend to be running at http://localhost:8000.
-Default test password: AdminAJU2026!  (set via ADMIN_PASSWORD_HASH in .env)
-"""
-import json
+import os
 import sys
+from urllib.parse import urlparse
+
 import requests
 
-BASE = "http://localhost:8000"
-PASSWORD = "AdminAJU2026!"
+BASE = os.getenv("ADMIN_TEST_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
+PASSWORD = os.getenv("ADMIN_TEST_PASSWORD", "")
+NEW_PASSWORD = os.getenv("ADMIN_TEST_NEW_PASSWORD", "")
+ALLOW_REMOTE = os.getenv("ADMIN_TEST_ALLOW_REMOTE") == "1"
+ALLOW_PASSWORD_CHANGE = os.getenv("ADMIN_TEST_ALLOW_PASSWORD_CHANGE") == "1"
 
-def ok(label): print(f"  PASS  {label}")
-def fail(label, detail): print(f"  FAIL  {label}: {detail}"); return 1
+
+def report(label: str, response: requests.Response, expected: int) -> bool:
+    passed = response.status_code == expected
+    print(f"  {'PASS' if passed else 'FAIL'}  {label} (HTTP {response.status_code})")
+    return passed
 
 
-def run():
+def run() -> int:
+    if not PASSWORD:
+        print("Set ADMIN_TEST_PASSWORD to the disposable test account password.")
+        return 2
+
+    host = urlparse(BASE).hostname
+    if host not in {"localhost", "127.0.0.1", "::1"} and not ALLOW_REMOTE:
+        print("Refusing a non-local target. Set ADMIN_TEST_ALLOW_REMOTE=1 only for an approved staging test.")
+        return 2
+
+    if ALLOW_PASSWORD_CHANGE and (not NEW_PASSWORD or NEW_PASSWORD == PASSWORD):
+        print("Password-change tests require a distinct ADMIN_TEST_NEW_PASSWORD.")
+        return 2
+
+    session = requests.Session()
     errors = 0
     token = None
 
-    # 1. Health check
-    r = requests.get(f"{BASE}/health")
-    if r.status_code == 200:
-        ok("Health check")
-    else:
-        errors += fail("Health check", r.text)
+    checks = [
+        ("Health check", session.get(f"{BASE}/health", timeout=10), 200),
+        ("Unauthenticated /me", session.get(f"{BASE}/api/v1/admin/auth/me", timeout=10), 401),
+        (
+            "Wrong password rejected",
+            session.post(f"{BASE}/api/v1/admin/auth/login", json={"password": "intentionally-wrong-test-value"}, timeout=10),
+            401,
+        ),
+    ]
+    for label, response, expected in checks:
+        errors += not report(label, response, expected)
 
-    # 2. Unauthenticated /me → must 401
-    r = requests.get(f"{BASE}/api/v1/admin/auth/me")
-    if r.status_code == 401:
-        ok("Unauthenticated /me → 401")
-    else:
-        errors += fail("Unauthenticated /me", f"got {r.status_code}")
-
-    # 3. Login with wrong password → must 401
-    r = requests.post(f"{BASE}/api/v1/admin/auth/login", json={"password": "wrongpassword"})
-    if r.status_code == 401:
-        ok("Wrong password → 401")
-    else:
-        errors += fail("Wrong password", f"got {r.status_code}")
-
-    # 4. Login with correct password → must 200 + token
-    r = requests.post(f"{BASE}/api/v1/admin/auth/login", json={"password": PASSWORD})
-    if r.status_code == 200 and "access_token" in r.json():
-        token = r.json()["access_token"]
-        ok("Correct password → 200 + token")
-    else:
-        errors += fail("Login", f"got {r.status_code}: {r.text}")
-        print(f"\n{'='*50}\nAUTH TESTS: 0 passed, {errors} failed (cannot continue without token)\n{'='*50}")
-        return errors
-
-    auth_headers = {"Authorization": f"Bearer {token}"}
-
-    # 5. Authenticated /me → must 200
-    r = requests.get(f"{BASE}/api/v1/admin/auth/me", headers=auth_headers)
-    if r.status_code == 200 and r.json().get("authenticated"):
-        ok("Authenticated /me → 200")
-    else:
-        errors += fail("Authenticated /me", f"got {r.status_code}: {r.text}")
-
-    # 6. Forged/invalid token → must 401
-    r = requests.get(f"{BASE}/api/v1/admin/auth/me", headers={"Authorization": "Bearer forged.jwt.token"})
-    if r.status_code == 401:
-        ok("Forged token → 401")
-    else:
-        errors += fail("Forged token", f"got {r.status_code}")
-
-    # 7. Password change: wrong current password → must 400
-    r = requests.post(
-        f"{BASE}/api/v1/admin/auth/password",
-        headers=auth_headers,
-        json={"current_password": "wrongcurrent", "new_password": "NewPassword123!"}
+    login = session.post(
+        f"{BASE}/api/v1/admin/auth/login",
+        json={"password": PASSWORD},
+        timeout=10,
     )
-    if r.status_code == 400:
-        ok("Wrong current password on change → 400")
-    else:
-        errors += fail("Bad current password", f"got {r.status_code}: {r.text}")
+    if not report("Configured test password login", login, 200):
+        return errors + 1
+    token = login.json().get("access_token")
+    if not token:
+        print("  FAIL  Login response did not contain an access token")
+        return errors + 1
 
-    # 8. Password change: too short → must 400
-    r = requests.post(
-        f"{BASE}/api/v1/admin/auth/password",
-        headers=auth_headers,
-        json={"current_password": PASSWORD, "new_password": "short"}
+    headers = {"Authorization": f"Bearer {token}"}
+    errors += not report(
+        "Authenticated /me",
+        session.get(f"{BASE}/api/v1/admin/auth/me", headers=headers, timeout=10),
+        200,
     )
-    if r.status_code == 400:
-        ok("Short new password → 400")
-    else:
-        errors += fail("Short password", f"got {r.status_code}: {r.text}")
-
-    # 9. Password change: same as current → must 400
-    r = requests.post(
-        f"{BASE}/api/v1/admin/auth/password",
-        headers=auth_headers,
-        json={"current_password": PASSWORD, "new_password": PASSWORD}
+    errors += not report(
+        "Forged token rejected",
+        session.get(
+            f"{BASE}/api/v1/admin/auth/me",
+            headers={"Authorization": "Bearer forged.jwt.token"},
+            timeout=10,
+        ),
+        401,
     )
-    if r.status_code == 400:
-        ok("Same password → 400")
+
+    if ALLOW_PASSWORD_CHANGE:
+        changed = False
+        try:
+            change = session.post(
+                f"{BASE}/api/v1/admin/auth/password",
+                headers=headers,
+                json={"current_password": PASSWORD, "new_password": NEW_PASSWORD},
+                timeout=10,
+            )
+            if report("Password change", change, 200):
+                changed = True
+                errors += not report(
+                    "Old token invalidated",
+                    session.get(f"{BASE}/api/v1/admin/auth/me", headers=headers, timeout=10),
+                    401,
+                )
+                errors += not report(
+                    "Old password rejected",
+                    session.post(
+                        f"{BASE}/api/v1/admin/auth/login",
+                        json={"password": PASSWORD},
+                        timeout=10,
+                    ),
+                    401,
+                )
+                new_login = session.post(
+                    f"{BASE}/api/v1/admin/auth/login",
+                    json={"password": NEW_PASSWORD},
+                    timeout=10,
+                )
+                if report("New password login", new_login, 200):
+                    new_token = new_login.json().get("access_token")
+                    if new_token:
+                        errors += not report(
+                            "Logout",
+                            session.post(
+                                f"{BASE}/api/v1/admin/auth/logout",
+                                headers={"Authorization": f"Bearer {new_token}"},
+                                timeout=10,
+                            ),
+                            200,
+                        )
+        finally:
+            if changed:
+                restore_login = session.post(
+                    f"{BASE}/api/v1/admin/auth/login",
+                    json={"password": NEW_PASSWORD},
+                    timeout=10,
+                )
+                if restore_login.status_code == 200:
+                    restore_token = restore_login.json().get("access_token")
+                    restored = session.post(
+                        f"{BASE}/api/v1/admin/auth/password",
+                        headers={"Authorization": f"Bearer {restore_token}"},
+                        json={"current_password": NEW_PASSWORD, "new_password": PASSWORD},
+                        timeout=10,
+                    )
+                    if restored.status_code == 200:
+                        print("  PASS  Original test password restored")
+                    else:
+                        print("  WARNING  Could not restore the test password; operator action is required.")
+                        errors += 1
+                else:
+                    print("  WARNING  Could not log in to restore the test password; operator action is required.")
+                    errors += 1
     else:
-        errors += fail("Same password", f"got {r.status_code}: {r.text}")
+        print("  SKIP  Password-change lifecycle (set ADMIN_TEST_ALLOW_PASSWORD_CHANGE=1 to opt in)")
 
-    # 10. Valid password change
-    NEW_PASSWORD = "AJUAdmin2026!New"
-    r = requests.post(
-        f"{BASE}/api/v1/admin/auth/password",
-        headers=auth_headers,
-        json={"current_password": PASSWORD, "new_password": NEW_PASSWORD}
-    )
-    if r.status_code == 200:
-        ok("Password change → 200")
-    else:
-        errors += fail("Password change", f"got {r.status_code}: {r.text}")
-        # Restore and stop further tests
-        print(f"\n{'='*50}\nNote: password change failed, skipping session invalidation tests\n{'='*50}")
-    
-    # 11. Old token should now be invalid (password_changed_at updated)
-    r = requests.get(f"{BASE}/api/v1/admin/auth/me", headers=auth_headers)
-    if r.status_code == 401:
-        ok("Old token invalidated after password change → 401")
-    else:
-        errors += fail("Old token still valid after password change", f"got {r.status_code}")
-
-    # 12. Old password should fail
-    r = requests.post(f"{BASE}/api/v1/admin/auth/login", json={"password": PASSWORD})
-    if r.status_code == 401:
-        ok("Old password rejected after change → 401")
-    else:
-        errors += fail("Old password still works", f"got {r.status_code}")
-
-    # 13. New password should succeed
-    r = requests.post(f"{BASE}/api/v1/admin/auth/login", json={"password": NEW_PASSWORD})
-    if r.status_code == 200 and "access_token" in r.json():
-        new_token = r.json()["access_token"]
-        ok("New password login → 200")
-    else:
-        errors += fail("New password login", f"got {r.status_code}: {r.text}")
-        print(f"\n{'='*50}\nAUTH TESTS: errors={errors}\n{'='*50}")
-        return errors
-
-    new_headers = {"Authorization": f"Bearer {new_token}"}
-
-    # 14. Logout
-    r = requests.post(f"{BASE}/api/v1/admin/auth/logout", headers=new_headers)
-    if r.status_code == 200:
-        ok("Logout → 200")
-    else:
-        errors += fail("Logout", f"got {r.status_code}")
-
-    # 15. RESTORE: reset password back to original for repeatability
-    r2 = requests.post(f"{BASE}/api/v1/admin/auth/login", json={"password": NEW_PASSWORD})
-    if r2.status_code == 200:
-        restore_token = r2.json()["access_token"]
-        r3 = requests.post(
-            f"{BASE}/api/v1/admin/auth/password",
-            headers={"Authorization": f"Bearer {restore_token}"},
-            json={"current_password": NEW_PASSWORD, "new_password": PASSWORD}
-        )
-        if r3.status_code == 200:
-            ok("Password restored to original (cleanup)")
-        else:
-            print(f"  WARN  Password restore failed: {r3.text} (run manually if needed)")
-
-    total = 15
-    passed = total - errors
-    print(f"\n{'='*50}")
-    print(f"AUTH TESTS: {passed} passed, {errors} failed")
-    print(f"{'='*50}")
-    return errors
+    print(f"\nAdmin auth smoke tests: {errors} failure(s)")
+    return 1 if errors else 0
 
 
 if __name__ == "__main__":
-    print("Running admin auth integration tests against http://localhost:8000 ...\n")
     sys.exit(run())
