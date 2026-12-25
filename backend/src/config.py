@@ -33,7 +33,7 @@ class Settings(BaseSettings):
     # Store a bcrypt hash here, never the plaintext password.
     ADMIN_PASSWORD_HASH: str = ""
     # JWT secret for admin session tokens
-    SECRET_KEY: str = "change_this_secret_key_in_production_please"
+    SECRET_KEY: str = ""  # Must be supplied through the environment.
 
     # CORS settings
     CORS_ORIGINS: str = "http://localhost:3000,https://arthurjarvisuniversity.edu.ng"
